@@ -46,6 +46,11 @@ When a rogue access point or mobile hotspot clones a trusted Wi-Fi network name 
 
 ---
 
+### Wiring Diagram
+
+<img width="1600" height="900" alt="wiring_diagram" src="https://github.com/user-attachments/assets/0d2014a2-e3d3-44b2-b2e6-b4760d1a65d5" />
+
+
 ## Software Setup
 
 ### 1. Arduino IDE & Libraries
