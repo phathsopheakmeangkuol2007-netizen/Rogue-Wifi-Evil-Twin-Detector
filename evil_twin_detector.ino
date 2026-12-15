@@ -23,6 +23,7 @@ const char* HOME_SSID = "YOUR_HOTSPOT_SSID";
 const char* HOME_PASS = "YOUR_HOTSPOT_PASS";
 const char* BOT_TOKEN = "YOUR_BOT_TOKEN";   // From @BotFather on Telegram
 const char* CHAT_ID   = "YOUR_CHAT_ID";     // From @userinfobot on Telegram
+const char* GEMINI_API_KEY = "YOUR_GEMINI_API_KEY"; // Optional: From Google AI Studio
 // =========================================================================
 
 #define PIN_OK     25
@@ -288,6 +289,76 @@ int scanCandidates() {
 bool telegramConfigured() {
   return strlen(BOT_TOKEN) > 0 && strcmp(BOT_TOKEN, "YOUR_BOT_TOKEN") != 0 &&
          strlen(HOME_SSID) > 0 && strcmp(HOME_SSID, "YOUR_HOTSPOT_SSID") != 0;
+}
+
+bool geminiConfigured() {
+  return strlen(GEMINI_API_KEY) > 0 && strcmp(GEMINI_API_KEY, "YOUR_GEMINI_API_KEY") != 0;
+}
+
+String unescapeJsonText(const String &s) {
+  String out;
+  out.reserve(s.length());
+  for (unsigned int i = 0; i < s.length(); i++) {
+    if (s[i] == '\\' && i + 1 < s.length()) {
+      char nxt = s[i + 1];
+      if (nxt == 'n') { out += '\n'; i++; continue; }
+      if (nxt == 'r') { i++; continue; }
+      if (nxt == '"') { out += '"'; i++; continue; }
+      if (nxt == '\\') { out += '\\'; i++; continue; }
+    }
+    out += s[i];
+  }
+  return out;
+}
+
+String analyzeRogueWithGemini(const String &ssid, const String &fakeMac, const String &realMac,
+                              int channel, int rssi, const String &note) {
+  if (!geminiConfigured() || WiFi.status() != WL_CONNECTED) return "";
+
+  String prompt = "You are a Wi-Fi security assistant. Briefly analyze this Evil Twin alert in under 45 words. "
+                  "Give Risk Level (Low/Medium/High) and 1 short reason based on MAC OUI/randomization, signal, and channel. "
+                  "SSID: " + ssid + ", Suspicious MAC: " + fakeMac + ", Saved Legit MAC: " + realMac +
+                  ", Channel: " + String(channel) + ", Signal: " + String(rssi) + " dBm, Note: " + note;
+
+  String body = "{\"contents\":[{\"parts\":[{\"text\":\"" + jsonEscape(prompt) + "\"}]}],\"generationConfig\":{\"thinkingConfig\":{\"thinkingBudget\":0},\"maxOutputTokens\":120}}";
+
+  const char* models[] = {"gemini-3.8-flash", "gemini-3.6-flash"};
+  int httpCode = 0;
+  String resp = "";
+  for (int m = 0; m < 2; m++) {
+    tgClient.stop();  // Free Telegram TLS buffer before opening Gemini TLS
+    tgClient.setInsecure();
+    HTTPClient http;
+    String url = "https://generativelanguage.googleapis.com/v1beta/models/" + String(models[m]) +
+                 ":generateContent?key=" + String(GEMINI_API_KEY);
+    if (!http.begin(tgClient, url)) { httpCode = -1; continue; }
+    http.setTimeout(20000);
+    http.addHeader("Content-Type", "application/json");
+    httpCode = http.POST(body);
+    resp = http.getString();
+    http.end();
+    tgClient.stop();
+    if (httpCode == 200) break;
+    if (httpCode != 503 && httpCode != 429 && httpCode >= 0) break;
+    delay(800);
+  }
+
+  if (httpCode != 200) {
+    Serial.println("Gemini HTTP " + String(httpCode) + ": " + resp);
+    return "Gemini API error (HTTP " + String(httpCode) + "). Check API key or Wi-Fi.";
+  }
+  if (resp.length() == 0) return "Gemini returned empty response.";
+  int kpos = resp.indexOf("\"text\":");
+  if (kpos < 0) return "Gemini parse error (no text field).";
+  int q1 = resp.indexOf('"', kpos + 7);
+  if (q1 < 0) return "Gemini parse error.";
+  int q2 = q1 + 1;
+  while (q2 < (int)resp.length()) {
+    if (resp[q2] == '"' && resp[q2 - 1] != '\\') break;
+    q2++;
+  }
+  if (q2 <= q1 + 1) return "Gemini parse error.";
+  return unescapeJsonText(resp.substring(q1 + 1, q2));
 }
 
 void ensureHomeWifiConnected() {
@@ -613,6 +684,14 @@ void handleTelegramUpdates() {
         sendTelegramText("⚠️ Threat confirmed for " + String(lastAlertSsid) +
                          ". Keep Wi-Fi off and use mobile data.");
         beep(250);
+        if (geminiConfigured()) {
+          sendTelegramText("⏳ Waiting for Gemini AI analysis...");
+          String aiReport = analyzeRogueWithGemini(String(lastAlertSsid), macToString(lastAlertBssid),
+                                                   "Saved router", 0, 0, "User confirmed threat");
+          if (aiReport.length() > 0) {
+            sendTelegramText("🤖 Gemini AI Risk Analysis:\n" + aiReport);
+          }
+        }
       } else if (data == "ignore") {
         ignoring = true;
         ignoreStartMs = millis();
@@ -728,6 +807,13 @@ void doScan() {
       if (sendTelegramAlert(badSsid, fakeMac, realMac, badChannel, badRssi, tgNote)) {
         everSent = true;
         lastSent = millis();
+        if (geminiConfigured()) {
+          sendTelegramText("⏳ Waiting for Gemini AI analysis...");
+          String aiReport = analyzeRogueWithGemini(badSsid, fakeMac, realMac, badChannel, badRssi, tgNote);
+          if (aiReport.length() > 0) {
+            sendTelegramText("🤖 Gemini AI Risk Analysis:\n" + aiReport);
+          }
+        }
       }
     }
   } else {
