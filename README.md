@@ -58,7 +58,7 @@ When a rogue access point or mobile hotspot clones a trusted Wi-Fi network name 
 2. Install the required libraries via **Sketch → Include Library → Manage Libraries**:
    - `Adafruit SSD1306`
    - `Adafruit GFX Library`
-3. Place `evil_twin_detector_pick.ino` inside a folder named `evil_twin_detector_pick/`.
+3. Place `evil_twin_detector.ino` inside a folder named `evil_twin_detector/`.
 
 ### 2. Configure Credentials
 Open `evil_twin_detector_pick.ino` and replace the placeholder credentials with your own:
@@ -68,8 +68,10 @@ const char* HOME_SSID = "YOUR_HOTSPOT_SSID";
 const char* HOME_PASS = "YOUR_HOTSPOT_PASS";
 const char* BOT_TOKEN = "YOUR_BOT_TOKEN";   // From @BotFather on Telegram
 const char* CHAT_ID   = "YOUR_CHAT_ID";     // From @userinfobot on Telegram
+const char* GEMINI_API_KEY = "YOUR_GEMINI_API_KEY"; // Optional: From Google AI Studio
 ```
 
+> **Security Tip:** Never commit your real `BOT_TOKEN`, `CHAT_ID`, `GEMINI_API_KEY`, or Wi-Fi password to a public GitHub repository.
 
 ### 3. Upload & Run
 1. Select **Board: ESP32 Dev Module** and your COM/USB port.
@@ -95,6 +97,8 @@ const char* CHAT_ID   = "YOUR_CHAT_ID";     // From @userinfobot on Telegram
 1. **Learn Phase:** You trigger a scan via `/menu` → **Learn (Scan Wi-Fi)**. The bot lists nearby 2.4 GHz networks along with MAC origin clues (`Factory` vs. `⚠️RND`) so you don't accidentally whitelist a spoofed hotspot.
 2. **Monitoring Phase:** Every **5 seconds** (`SCAN_INTERVAL_MS`), the ESP32 scans nearby 2.4 GHz beacons and compares every detected SSID against its saved NVS list.
 3. **Evil Twin Match:** If a saved SSID appears with an **unknown MAC address**, the ESP32 immediately triggers the OLED warning, lights the alert LED, beeps the buzzer, and sends a Telegram danger alert comparing the **Fake MAC** and **Real MAC**.
+4. **Gemini AI Risk Analysis:** Right after the danger alert (or when you tap **⚠️ Real threat**), the ESP32 sends `⏳ Waiting for Gemini AI analysis...` and queries the Gemini API with the suspicious and legitimate MACs, channel, and RSSI to return a **Risk Level** and concise explanation.
+
 
 ---
 
