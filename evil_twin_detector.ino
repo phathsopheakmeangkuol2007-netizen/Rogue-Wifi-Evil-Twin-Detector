@@ -87,6 +87,8 @@ bool hasLastAlert = false;
 char lastAlertSsid[33] = "";
 uint8_t lastAlertBssid[6] = {0};
 uint8_t lastAlertAuth = 0;
+char lastSentSsid[33] = "";
+uint8_t lastSentBssid[6] = {0};
 int64_t nextUpdateOffset = 0;
 
 // ---------- helpers ----------
@@ -217,6 +219,82 @@ String getTrustedMacForSsid(const String &ssid) {
   for (int i = 0; i < trustedCount; i++)
     if (ssid == trusted[i].ssid) return macToString(trusted[i].bssid);
   return "Unknown";
+}
+
+String normalizeSsidBase(const String &raw) {
+  String s = raw;
+  s.trim();
+  s.toLowerCase();
+
+  const char* suffixes[] = {
+    "_2.4ghz", "-2.4ghz", " 2.4ghz", "_2.4g", "-2.4g", " 2.4g", "_24g", "-24g",
+    "_5ghz", "-5ghz", " 5ghz", "_5g", "-5g", " 5g",
+    "_guest", "-guest", " guest", "_ext", "-ext", " ext",
+    "_free", "-free", " free", "_wifi", "-wifi", " wifi", "_plus", "-plus"
+  };
+  bool changed = true;
+  while (changed) {
+    changed = false;
+    for (size_t k = 0; k < sizeof(suffixes) / sizeof(suffixes[0]); k++) {
+      String suf = suffixes[k];
+      if (s.endsWith(suf) && s.length() > suf.length() + 2) {
+        s = s.substring(0, s.length() - suf.length());
+        s.trim();
+        changed = true;
+        break;
+      }
+    }
+  }
+
+  String clean = "";
+  for (size_t i = 0; i < s.length(); i++) {
+    char c = s[i];
+    if (isalnum((unsigned char)c)) clean += c;
+  }
+  return clean;
+}
+
+int levenshteinDist(const String &a, const String &b) {
+  int la = a.length();
+  int lb = b.length();
+  if (la > 32) la = 32;
+  if (lb > 32) lb = 32;
+  int dp[33];
+  for (int j = 0; j <= lb; j++) dp[j] = j;
+  for (int i = 1; i <= la; i++) {
+    int prev = dp[0];
+    dp[0] = i;
+    for (int j = 1; j <= lb; j++) {
+      int cur = dp[j];
+      int cost = (a[i - 1] == b[j - 1]) ? 0 : 1;
+      int ins = dp[j] + 1;
+      int del = dp[j - 1] + 1;
+      int sub = prev + cost;
+      int m = ins < del ? ins : del;
+      dp[j] = m < sub ? m : sub;
+      prev = cur;
+    }
+  }
+  return dp[lb];
+}
+
+int findLookalikeTrusted(const String &ssid) {
+  if (isTrustedSsid(ssid)) return -1;
+  String candBase = normalizeSsidBase(ssid);
+  if (candBase.length() < 4) return -1;
+
+  for (int i = 0; i < trustedCount; i++) {
+    String savedBase = normalizeSsidBase(String(trusted[i].ssid));
+    if (savedBase.length() < 4) continue;
+
+    if (candBase == savedBase) return i;
+
+    int maxLen = candBase.length() > savedBase.length() ? candBase.length() : savedBase.length();
+    int diff = abs((int)candBase.length() - (int)savedBase.length());
+    if (maxLen >= 5 && diff <= 1 && levenshteinDist(candBase, savedBase) <= 1) return i;
+    if (maxLen >= 7 && diff <= 2 && levenshteinDist(candBase, savedBase) <= 2) return i;
+  }
+  return -1;
 }
 
 void clearTrusted(const char *title = "List cleared") {
@@ -672,6 +750,7 @@ void handleTelegramUpdates() {
         streak = 0;
         hasLastAlert = false;
         everSent = false;
+        lastSentSsid[0] = 0;
         ignoring = false;
         answerCallback(cbId, "Saved as trusted AP!");
         sendTelegramText("✅ Saved " + String(lastAlertSsid) + " (" +
@@ -781,6 +860,28 @@ void doScan() {
       break;
     }
   }
+
+  if (!alert) {
+    for (int i = 0; i < n; i++) {
+      String ssid = WiFi.SSID(i);
+      if (ssid.length() == 0) continue;
+      int lookIdx = findLookalikeTrusted(ssid);
+      if (lookIdx >= 0) {
+        alert = true;
+        badSsid = ssid;
+        memcpy(badBssid, WiFi.BSSID(i), 6);
+        badAuth = WiFi.encryptionType(i);
+        fakeMac = macToString(badBssid);
+        realMac = macToString(trusted[lookIdx].bssid);
+        badChannel = WiFi.channel(i);
+        badRssi = WiFi.RSSI(i);
+        oledReason = "Like:" + String(trusted[lookIdx].ssid).substring(0, 16);
+        tgNote = "Lookalike SSID mimicking '" + String(trusted[lookIdx].ssid) + "'";
+        if (isRandomMac(badBssid)) tgNote += " (Random/Hotspot MAC)";
+        break;
+      }
+    }
+  }
   WiFi.scanDelete();
 
   streak = alert ? streak + 1 : 0;
@@ -799,14 +900,18 @@ void doScan() {
     lastAlertAuth = badAuth;
     hasLastAlert = true;
 
-    bool sendReady = (!everSent || millis() - lastSent > SEND_COOLDOWN_MS);
-    bool retryReady = (!everTried || millis() - lastTried > RETRY_COOLDOWN_MS);
+    bool isNewThreat = (!everSent || badSsid != String(lastSentSsid) || memcmp(badBssid, lastSentBssid, 6) != 0);
+    bool sendReady = (isNewThreat || millis() - lastSent > SEND_COOLDOWN_MS);
+    bool retryReady = (isNewThreat || !everTried || millis() - lastTried > RETRY_COOLDOWN_MS);
     if (sendReady && retryReady) {
       everTried = true;
       lastTried = millis();
       if (sendTelegramAlert(badSsid, fakeMac, realMac, badChannel, badRssi, tgNote)) {
         everSent = true;
         lastSent = millis();
+        strncpy(lastSentSsid, badSsid.c_str(), 32);
+        lastSentSsid[32] = 0;
+        memcpy(lastSentBssid, badBssid, 6);
         if (geminiConfigured()) {
           sendTelegramText("⏳ Waiting for Gemini AI analysis...");
           String aiReport = analyzeRogueWithGemini(badSsid, fakeMac, realMac, badChannel, badRssi, tgNote);
