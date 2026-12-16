@@ -4,7 +4,7 @@ An automated, button-free **2.4 GHz Rogue Wi-Fi & Evil Twin Detector** built wit
 
 When a rogue access point or mobile hotspot clones a trusted Wi-Fi network name (**SSID**) using a different **MAC address (BSSID)**, the ESP32 flags the mismatch within seconds—triggering an on-board OLED warning, alert LED, audible buzzer alarm, and an interactive Telegram danger notification.
 
-> **Demo Video:** [Watch on TikTok](https://vt.tiktok.com/ZSGkMmUvd/)
+> **Demo Video:** [Watch on TikTok](https://vt.tiktok.com/ZSG5pN6Ux/)
 
 ---
 
