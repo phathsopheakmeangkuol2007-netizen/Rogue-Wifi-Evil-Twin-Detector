@@ -101,6 +101,12 @@ const char* GEMINI_API_KEY = "YOUR_GEMINI_API_KEY"; // Optional: From Google AI 
 
 
 ---
+## Tools and AIs Assistance
+
+1. Arduino IDE
+2. Google Gemini Model Hydrogen
+3. Claude Model Sonnet 5.5
+---
 
 ## Disclaimer
 
